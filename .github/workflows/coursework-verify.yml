@@ -1,0 +1,53 @@
+name: Rental Car coursework verification
+
+on:
+  push:
+    branches:
+      - coursework/rental-car-tdd
+  workflow_dispatch:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TZ: UTC
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Install dependencies
+        run: npm ci --legacy-peer-deps
+      - name: Unit tests and coverage
+        run: npx jest --coverage --runInBand --coverageReporters=json-summary --coverageReporters=text
+      - name: Enforce 100% in all four coverage metrics
+        run: |
+          node - <<'NODE'
+          const coverage = require('./coverage/coverage-summary.json').total;
+          for (const metric of ['statements', 'branches', 'functions', 'lines']) {
+            const value = coverage[metric].pct;
+            console.log(metric + ': ' + value + '%');
+            if (value !== 100) process.exitCode = 1;
+          }
+          NODE
+      - name: ESLint with teacher's strict configuration
+        run: npx eslint . --max-warnings 0 --rule 'camelcase:["error",{"properties":"always"}]'
+      - name: HTTP smoke test - GET, valid POST and denied rental
+        shell: bash
+        run: |
+          set -euo pipefail
+          node index.js &
+          APP_PID=$!
+          trap 'kill "$APP_PID" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:3000/ -o /tmp/rental-home.html; then break; fi
+            sleep 1
+          done
+          grep -q 'name="licenseYears"' /tmp/rental-home.html
+          curl -fsS -X POST http://127.0.0.1:3000/             -d "pickup=Tallinn&dropoff=Tallinn&pickupdate=2026-03-02&dropoffdate=2026-03-04&type=Compact&age=30&licenseYears=5"             -o /tmp/rental-valid.html
+          grep -q 'Rental quote' /tmp/rental-valid.html
+          grep -q '\$90' /tmp/rental-valid.html
+          curl -fsS -X POST http://127.0.0.1:3000/             -d "pickup=Tallinn&dropoff=Tallinn&pickupdate=2026-03-02&dropoffdate=2026-03-04&type=Compact&age=30&licenseYears=0"             -o /tmp/rental-invalid.html
+          grep -q 'at least one year' /tmp/rental-invalid.html
