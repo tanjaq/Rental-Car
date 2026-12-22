@@ -16,6 +16,9 @@ const HIGH_SEASON_LICENSE_FEE = 15;
 const ONE_WAY_FEE = 25;
 const CENTS_PER_UNIT = 100;
 const DAY_MS = 24 * 60 * 60 * 1000;
+const WEEKEND_SURCHARGE = 0.05;
+const SATURDAY = 6;
+const SUNDAY = 0;
 
 function eligibilityError(carType, age, licenseYears) {
   if (!Number.isFinite(age)) {
@@ -40,6 +43,17 @@ function utcDay(value) {
   return new Date(value).setUTCHours(0, 0, 0, 0);
 }
 
+function countWeekendDays(start, days) {
+  let weekendDays = 0;
+  for (let offset = 0; offset < days; offset += 1) {
+    const weekday = new Date(start + offset * DAY_MS).getUTCDay();
+    if (weekday === SATURDAY || weekday === SUNDAY) {
+      weekendDays += 1;
+    }
+  }
+  return weekendDays;
+}
+
 function getRentalPeriod(pickupDate, dropoffDate) {
   const start = utcDay(pickupDate);
   const end = utcDay(dropoffDate);
@@ -53,11 +67,12 @@ function getRentalPeriod(pickupDate, dropoffDate) {
   const seasonEnd = Date.UTC(year, HIGH_SEASON_END + 1, 0);
   const nextSeasonStart = Date.UTC(year + 1, HIGH_SEASON_START, 1);
   const highSeason = (start <= seasonEnd && end >= seasonStart) || end >= nextSeasonStart;
-  return { days, highSeason };
+  const weekendDays = countWeekendDays(start, days);
+  return { days, highSeason, weekendDays };
 }
 
 function calculateRentalCharge(carType, age, licenseYears, period) {
-  const { days, highSeason } = period;
+  const { days, highSeason, weekendDays } = period;
   let total = age * days;
   if (highSeason) {
     total *= HIGH_SEASON_MULTIPLIER;
@@ -73,7 +88,7 @@ function calculateRentalCharge(carType, age, licenseYears, period) {
   if (highSeason && licenseYears < HIGH_SEASON_LICENSE_YEARS) {
     total += HIGH_SEASON_LICENSE_FEE * days;
   }
-  return total;
+  return total + (total / days) * weekendDays * WEEKEND_SURCHARGE;
 }
 
 function price(pickup, dropoff, pickupDate, dropoffDate, type, age, licenseYears) {
