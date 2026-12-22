@@ -1,6 +1,6 @@
 # Rental Car – refaktoreerimine, ühiktestimine ja TDD
 
-Artemi Pavljukovski (K-TA-23B)
+Artemi Pavljukovski
 
 ## Muudatused
 
