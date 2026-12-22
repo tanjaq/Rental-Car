@@ -1,110 +1,100 @@
-const fs = require("fs");
+const CAR_TYPES = ["compact", "electric", "cabrio", "racer"];
+const MIN_AGE = 18;
+const COMPACT_ONLY_MAX_AGE = 21;
+const RACER_SURCHARGE_MAX_AGE = 25;
+const HIGH_SEASON_START = 3; // April (zero-based UTC months)
+const HIGH_SEASON_END = 9; // October
+const HIGH_SEASON_MULTIPLIER = 1.15;
+const RACER_MULTIPLIER = 1.5;
+const LONG_RENTAL_DAYS = 10;
+const LONG_RENTAL_MULTIPLIER = 0.9;
+const MIN_LICENSE_YEARS = 1;
+const LICENSE_SURCHARGE_YEARS = 2;
+const LICENSE_MULTIPLIER = 1.3;
+const HIGH_SEASON_LICENSE_YEARS = 3;
+const HIGH_SEASON_LICENSE_FEE = 15;
+const ONE_WAY_FEE = 25;
+const CENTS_PER_UNIT = 100;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
-var CAR_TYPES = ["Compact", "Electric", "Cabrio", "Racer",];
-
-const DEBUG = false;
-
-function price(pickup, dropoff, pickupDate, dropoffDate, type, age) {
-  const clazz = getClazz(type);
-  const days = get_days(pickupDate, dropoffDate);
-  const season = getSeason(pickupDate, dropoffDate);
-  let discount = 0;
-
-  age = Number(age);
-
-  if (age < 18) {
+function eligibilityError(carType, age, licenseYears) {
+  if (!Number.isFinite(age)) {
+    return "Invalid driver age";
+  }
+  if (age < MIN_AGE) {
     return "Driver too young - cannot quote the price";
   }
-
-  if (age < 21 && clazz != "Compact") {
+  if (!CAR_TYPES.includes(carType)) {
+    return "Unknown vehicle class";
+  }
+  if (age <= COMPACT_ONLY_MAX_AGE && carType !== "compact") {
     return "Drivers 21 y/o or less can only rent Compact vehicles";
   }
-
-  let rentalprice = age * days;
-
-  if (clazz === "Racer") {
-      if (age < 25) {
-          if (season === "High") {
-              rentalprice = rentalprice * 1.5;
-          }
-      }
+  if (!Number.isFinite(licenseYears) || licenseYears < MIN_LICENSE_YEARS) {
+    return "Driver must have held a driving license for at least one year";
   }
+  return null;
+}
 
-  if (season === "High") {
-    rentalprice = rentalprice * 1.15;
-  } else {
-    if (days > 10) {
-      discount = 0.9;
-      rentalprice = rentalprice * discount;
+function utcDay(value) {
+  return new Date(value).setUTCHours(0, 0, 0, 0);
+}
+
+function getRentalPeriod(pickupDate, dropoffDate) {
+  const start = utcDay(pickupDate);
+  const end = utcDay(dropoffDate);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) {
+    return null;
+  }
+  const days = (end - start) / DAY_MS + 1;
+  // If the period overlaps any high-season day, the whole rental is high season.
+  const year = new Date(start).getUTCFullYear();
+  const seasonStart = Date.UTC(year, HIGH_SEASON_START, 1);
+  const seasonEnd = Date.UTC(year, HIGH_SEASON_END + 1, 0);
+  const nextSeasonStart = Date.UTC(year + 1, HIGH_SEASON_START, 1);
+  const highSeason = (start <= seasonEnd && end >= seasonStart) || end >= nextSeasonStart;
+  return { days, highSeason };
+}
+
+function calculateRentalCharge(carType, age, licenseYears, period) {
+  const { days, highSeason } = period;
+  let total = age * days;
+  if (highSeason) {
+    total *= HIGH_SEASON_MULTIPLIER;
+    if (carType === "racer" && age <= RACER_SURCHARGE_MAX_AGE) {
+      total *= RACER_MULTIPLIER;
     }
+  } else if (days > LONG_RENTAL_DAYS) {
+    total *= LONG_RENTAL_MULTIPLIER;
   }
-
-  if (DEBUG) console.log('quote: ' + days + ' days, ' + season + ' season, total ' + rentalprice);
-
-  return '$' + rentalprice;
-}
-
-function getClazz(type) {
-  switch (type) {
-    case "Compact":
-      return "Compact";
-    case "Electric":
-      return "Electric";
-    case "Cabrio":
-      return "Cabrio";
-    case "Racer":
-      return "Racer";
-    default:
-      return "Unknown";
+  if (licenseYears < LICENSE_SURCHARGE_YEARS) {
+    total *= LICENSE_MULTIPLIER;
   }
-}
-
-function isKnownType(type) {
-  var found = null;
-  for (var i = 0; i < CAR_TYPES.length; i++) {
-    if (CAR_TYPES[i] == type) {
-      found = CAR_TYPES[i];
-    }
+  if (highSeason && licenseYears < HIGH_SEASON_LICENSE_YEARS) {
+    total += HIGH_SEASON_LICENSE_FEE * days;
   }
-  return !!found;
-}
-
-function get_days(pickupDate, dropoffDate) {
-  const oneDay = 24 * 60 * 60 * 1000;
-  const firstDate = new Date(pickupDate);
-  const secondDate  = new Date(dropoffDate);
-
-  return Math.round(Math.abs((firstDate - secondDate) / oneDay)) + 1;
-}
-
-function getSeason(pickupDate, dropoffDate) {
-  const months = [pickupDate, dropoffDate].map(function (pickupDate) {
-    return new Date(pickupDate).getMonth();
-  });
-
-  const pickupMonth = months[0];
-  const dropoffMonth = months[1];
-
-  if (
-      (pickupMonth >= 4 && pickupMonth <= 10) ||
-      (dropoffMonth >= 4 && dropoffMonth <= 10) ||
-      (pickupMonth < 4 && dropoffMonth > 10)
-  ) {
-      return "High";
-  } else {
-      return "Low";
-  }
-}
-
-function applyLongRentalDiscount(total, days) {
-  if (days > 10)
-    return total * 0.9;
   return total;
 }
 
-function logQuote() {}
+function price(pickup, dropoff, pickupDate, dropoffDate, type, age, licenseYears) {
+  const carType = String(type).trim().toLowerCase();
+  const driverAge = Number(age);
+  const experience = Number(licenseYears);
+  const error = eligibilityError(carType, driverAge, experience);
+  if (error) {
+    return error;
+  }
+  const period = getRentalPeriod(pickupDate, dropoffDate);
+  if (!period) {
+    return "Invalid rental dates";
+  }
+  const rentalCharge = calculateRentalCharge(carType, driverAge, experience, period);
+  const oneWayFee = String(pickup).trim().toLowerCase() === String(dropoff).trim().toLowerCase()
+    ? 0 : ONE_WAY_FEE;
+  const total = rentalCharge + oneWayFee;
+  const roundedTotal = Math.round((total + total * Number.EPSILON) * CENTS_PER_UNIT)
+    / CENTS_PER_UNIT;
+  return `$${roundedTotal}`;
+}
 
 exports.price = price;
-exports.applyLongRentalDiscount = applyLongRentalDiscount;
-exports.isKnownType = isKnownType;
-exports.logQuote = logQuote;
