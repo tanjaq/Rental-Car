@@ -17,6 +17,8 @@ const ONE_WAY_FEE = 25;
 const CENTS_PER_UNIT = 100;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const WEEKEND_SURCHARGE = 0.05;
+const DAYS_PER_WEEK = 7;
+const WEEKEND_DAYS_PER_WEEK = 2;
 const SATURDAY = 6;
 const SUNDAY = 0;
 
@@ -44,8 +46,10 @@ function utcDay(value) {
 }
 
 function countWeekendDays(start, days) {
-  let weekendDays = 0;
-  for (let offset = 0; offset < days; offset += 1) {
+  const fullWeeks = Math.floor(days / DAYS_PER_WEEK);
+  const remainingDays = days % DAYS_PER_WEEK;
+  let weekendDays = fullWeeks * WEEKEND_DAYS_PER_WEEK;
+  for (let offset = 0; offset < remainingDays; offset += 1) {
     const weekday = new Date(start + offset * DAY_MS).getUTCDay();
     if (weekday === SATURDAY || weekday === SUNDAY) {
       weekendDays += 1;
